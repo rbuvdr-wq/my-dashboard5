@@ -1,0 +1,359 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+<title>Vadodara Region Sahastraveer Live Dashboard</title>
+
+<script src="https://cdn.jsdelivr.net/npm/papaparse@5.4.1/papaparse.min.js"></script>
+
+<style>
+
+/* THEMES */
+:root {
+  --bg:#020617;
+  --card:rgba(255,255,255,0.05);
+  --text:#e2e8f0;
+  --accent:#00f5ff;
+}
+
+.light {
+  --bg:linear-gradient(135deg,#fff7ed,#fee2e2);
+  --card:rgba(255,255,255,0.7);
+  --text:#7f1d1d;
+  --accent:#dc2626;
+}
+
+body {
+  margin:0;
+  font-family:Segoe UI;
+  background:var(--bg);
+  color:var(--text);
+  transition:0.4s;
+}
+
+/* HEADER */
+.header {
+  display:flex;
+  justify-content:space-between;
+  padding:15px;
+  backdrop-filter:blur(20px);
+  background:var(--card);
+  border-bottom:1px solid rgba(255,255,255,0.1);
+}
+
+button {
+  padding:8px 14px;
+  border-radius:12px;
+  border:none;
+  cursor:pointer;
+  background:var(--accent);
+  color:white;
+  box-shadow:0 0 10px var(--accent);
+}
+
+/* CARD */
+.card {
+  background:var(--card);
+  backdrop-filter:blur(20px);
+  padding:15px;
+  border-radius:16px;
+  margin:15px 0;
+  box-shadow:0 0 20px rgba(0,255,255,0.2);
+}
+
+/* TABLE */
+table {
+  width:100%;
+  border-collapse:collapse;
+}
+
+th,td {
+  padding:10px;
+  border-bottom:1px solid rgba(255,255,255,0.1);
+  cursor:pointer;
+}
+
+tr:hover {
+  background:rgba(255,255,255,0.05);
+}
+
+.hidden {display:none}
+
+/* KPI */
+.kpi-container {
+  display:flex;
+  flex-wrap:wrap;
+}
+
+.kpi {
+  flex:1;
+  min-width:150px;
+  text-align:center;
+}
+
+/* FILTERS */
+select {
+  padding:8px;
+  margin:5px;
+  border-radius:10px;
+}
+
+/* TOGGLE */
+.toggle {
+  margin:10px;
+}
+
+</style>
+</head>
+
+<body>
+
+<div class="header">
+  <h2>Vadodara Region Sahastraveer Live Dashboard</h2>
+  <div>
+    <button onclick="toggleTheme()">Theme</button>
+    <button onclick="toggleView()">Mobile</button>
+  </div>
+</div>
+
+<div style="text-align:center;">
+  <span id="lastUpdated"></span> |
+  <span id="countdown"></span>
+</div>
+
+<div style="text-align:center;">
+  <button class="toggle" onclick="setView('division')">Division View</button>
+  <button class="toggle" onclick="setView('subdivision')">Subdivision View</button>
+</div>
+
+<div class="card">
+<table id="mainTable"></table>
+</div>
+
+<div class="card">
+
+<select id="divisionFilter"></select>
+<select id="subdivisionFilter"></select>
+<select id="soFilter"></select>
+<select id="boFilter"></select>
+
+<div id="kpiContainer" class="kpi-container"></div>
+
+</div>
+
+<script>
+
+const url="https://docs.google.com/spreadsheets/d/e/2PACX-1vTR0BS2v9BdTO7UEMqCKnyVaODomy0v6hzPFgOfHb7x6aiPBu4MAp2vWd0TkASlM6ukAb1ePScz3v6s/pub?gid=0&single=true&output=csv";
+
+let rawData=[];
+let currentView="division";
+
+/* FETCH */
+function fetchData(){
+  Papa.parse(url,{
+    download:true,
+    header:true,
+    complete:(res)=>{
+      rawData=res.data;
+      processData();
+      populateFilters();
+      updateTime();
+    }
+  });
+}
+
+/* AGG */
+function aggregate(data){
+  let r={Dormant:0,OOP:0,Potential:0,Sahas:0};
+
+  data.forEach(x=>{
+    if(x.Milestone==="Dormant") r.Dormant++;
+    if(x.Milestone==="Oop-Sahastraveer") r.OOP++;
+    if(x.Milestone==="Potential Sahastraveer") r.Potential++;
+    if(x.Milestone==="Sahastraveer") r.Sahas++;
+  });
+
+  let total=r.Dormant+r.OOP+r.Potential+r.Sahas;
+  let net=r.OOP+r.Potential+r.Sahas;
+
+  return {...r,total,net,
+    pctNet:total?(net/total*100).toFixed(1):0,
+    pctS:total?(r.Sahas/total*100).toFixed(1):0
+  };
+}
+
+/* VIEW SWITCH */
+function setView(v){
+  currentView=v;
+  processData();
+}
+
+/* TABLE */
+function processData(){
+
+  let key = currentView==="division" ? "Division_Name" : "Subdivision_Name";
+
+  let groups={};
+
+  rawData.forEach(x=>{
+    let v=x[key];
+    if(!groups[v]) groups[v]=[];
+    groups[v].push(x);
+  });
+
+  let arr=[];
+
+  for(let k in groups){
+    let agg=aggregate(groups[k]);
+    arr.push({name:k,data:groups[k],...agg});
+  }
+
+  arr.sort((a,b)=>b.pctS-a.pctS||b.pctNet-a.pctNet);
+
+  let html=`<tr>
+  <th>Rank</th><th>${key}</th>
+  <th>Dormant</th><th>OOP</th><th>Potential</th><th>Sahas</th>
+  <th>Total</th><th>Net</th><th>%Net</th><th>%Sahas</th>
+  </tr>`;
+
+  arr.forEach((r,i)=>{
+    let id="row_"+i;
+
+    html+=`
+    <tr onclick="toggleRow('${id}')">
+      <td>${i+1}</td>
+      <td>▶ ${r.name}</td>
+      <td>${r.Dormant}</td>
+      <td>${r.OOP}</td>
+      <td>${r.Potential}</td>
+      <td>${r.Sahas}</td>
+      <td>${r.total}</td>
+      <td>${r.net}</td>
+      <td>${r.pctNet}%</td>
+      <td>${r.pctS}%</td>
+    </tr>
+
+    <tr id="${id}" class="hidden">
+      <td colspan="10">
+        ${buildSub(r.data)}
+      </td>
+    </tr>`;
+  });
+
+  mainTable.innerHTML=html;
+}
+
+/* SUB DRILL */
+function buildSub(data){
+
+  let groups={};
+
+  data.forEach(x=>{
+    let s=x.SO_Name;
+    if(!groups[s]) groups[s]=[];
+    groups[s].push(x);
+  });
+
+  let html="<table>";
+
+  for(let s in groups){
+    let agg=aggregate(groups[s]);
+
+    html+=`
+    <tr>
+      <td>${s}</td>
+      <td>${agg.Sahas}</td>
+    </tr>`;
+  }
+
+  html+="</table>";
+  return html;
+}
+
+/* FILTERS */
+function populateFilters(){
+
+  let divs=[...new Set(rawData.map(x=>x.Division_Name))];
+
+  divisionFilter.innerHTML="<option>Division</option>";
+  divs.forEach(d=>divisionFilter.innerHTML+=`<option>${d}</option>`);
+
+  divisionFilter.onchange=updateFilters;
+  subdivisionFilter.onchange=updateFilters;
+  soFilter.onchange=updateFilters;
+  boFilter.onchange=updateFilters;
+}
+
+function updateFilters(){
+
+  let d=divisionFilter.value;
+  let s=subdivisionFilter.value;
+  let so=soFilter.value;
+
+  let f=rawData.filter(x=>
+    (!d||x.Division_Name===d)&&
+    (!s||x.Subdivision_Name===s)&&
+    (!so||x.SO_Name===so)
+  );
+
+  subdivisionFilter.innerHTML="<option>Subdivision</option>";
+  [...new Set(f.map(x=>x.Subdivision_Name))]
+  .forEach(x=>subdivisionFilter.innerHTML+=`<option>${x}</option>`);
+
+  soFilter.innerHTML="<option>SO</option>";
+  [...new Set(f.map(x=>x.SO_Name))]
+  .forEach(x=>soFilter.innerHTML+=`<option>${x}</option>`);
+
+  boFilter.innerHTML="<option>BO</option>";
+  [...new Set(f.map(x=>x.BO_Name))]
+  .forEach(x=>boFilter.innerHTML+=`<option>${x}</option>`);
+
+  let kpi="";
+  if(f.length){
+    let keys=Object.keys(f[0]).slice(4);
+    keys.forEach(k=>{
+      let sum=f.reduce((a,b)=>a+(+b[k]||0),0);
+      kpi+=`<div class="card kpi"><h4>${k}</h4><p>${sum}</p></div>`;
+    });
+  }
+
+  kpiContainer.innerHTML=kpi;
+}
+
+/* UTIL */
+function toggleRow(id){
+  document.getElementById(id).classList.toggle("hidden");
+}
+
+function toggleTheme(){
+  document.body.classList.toggle("light");
+}
+
+function toggleView(){
+  document.body.style.maxWidth=
+  document.body.style.maxWidth?"":"500px";
+}
+
+function updateTime(){
+  lastUpdated.innerText="Updated: "+new Date().toLocaleTimeString();
+}
+
+/* TIMER */
+let c=60;
+setInterval(()=>{
+  c--;
+  countdown.innerText="Refresh in "+c+"s";
+  if(c<=0){
+    fetchData();
+    c=60;
+  }
+},1000);
+
+fetchData();
+
+</script>
+
+</body>
+</html>
